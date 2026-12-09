@@ -1,0 +1,25 @@
+# Same as original.yaml, but the dns block was never active on the phone
+# (Clash Meta for Android replaced it with its built-in DNS). Fake data only.
+mixed-port: 7897
+mode: rule
+dns:
+  enable: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  nameserver:
+    - https://dns.example.com/dns-query
+proxies:
+  - name: node-a
+    type: ss
+    server: a.example.com
+    port: 443
+    cipher: aes-128-gcm
+    password: password-a
+proxy-groups:
+  - name: Proxy
+    type: select
+    proxies:
+      - node-a
+      - DIRECT
+rules:
+  - MATCH,Proxy

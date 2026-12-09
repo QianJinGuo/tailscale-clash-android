@@ -1,0 +1,54 @@
+# A correct merged config for original.yaml + peers.txt: used as the starting point for the verifier tests.
+# Fake data only.
+mixed-port: 7897
+mode: rule
+ipv6: false
+unified-delay: true
+log-level: info
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  nameserver:
+    - 223.5.5.5
+  nameserver-policy:
+    '+.ts.net': tailscale://Tailscale
+proxies:
+  - name: node-a
+    type: ss
+    server: a.example.com
+    port: 443
+    cipher: aes-128-gcm
+    password: password-a
+  - name: node-b
+    type: trojan
+    server: b.example.com
+    port: 443
+    password: password-b
+  - name: Tailscale
+    type: tailscale
+    hostname: my-phone
+    auth-key: tskey-auth-fakekeyfakekeyfakekeyfake
+    udp: true
+    accept-routes: false
+proxy-groups:
+  - name: Proxy
+    type: select
+    proxies:
+      - node-a
+      - node-b
+      - DIRECT
+rule-providers:
+  direct:
+    type: http
+    behavior: domain
+    url: https://example.com/direct.list
+    path: ./rules/direct.list
+rules:
+  - DOMAIN-SUFFIX,ts.net,Tailscale
+  - IP-CIDR,100.101.102.103/32,Tailscale,no-resolve
+  - IP-CIDR,100.55.66.77/32,Tailscale,no-resolve
+  - IP-CIDR,100.100.100.100/32,Tailscale,no-resolve
+  - DOMAIN-SUFFIX,internal.example.com,DIRECT
+  - RULE-SET,direct,DIRECT
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - MATCH,Proxy

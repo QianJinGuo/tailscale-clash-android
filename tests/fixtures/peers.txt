@@ -1,0 +1,3 @@
+# Tailnet device addresses for the tests. Fake.
+100.101.102.103
+100.55.66.77

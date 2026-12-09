@@ -1,0 +1,9 @@
+{
+  "BackendState": "Running",
+  "Self": {"HostName": "my-laptop", "TailscaleIPs": ["100.9.9.9", "fd7a:115c:a1e0::9"]},
+  "Peer": {
+    "p1": {"HostName": "my-phone", "TailscaleIPs": ["100.101.102.103", "fd7a:115c:a1e0::1a"], "Online": true},
+    "p2": {"HostName": "Home Server", "TailscaleIPs": ["100.55.66.77"], "Online": false},
+    "p3": {"HostName": "office box", "TailscaleIPs": ["100.200.201.202"], "Tags": ["tag:server"]}
+  }
+}
