@@ -42,7 +42,8 @@ jobs:
       - name: Scan the whole history for credential-shaped strings
         run: |
           # auth keys and the test key prefix must never appear outside the deliberately-fake fixtures
-          if git grep -nE 'tskey-auth-(?!fake)' -- . | grep -v 'tskey-auth-fake'; then
+          # real-looking Tailscale keys must never be committed (fixtures use the 'fake' prefix)
+          if git grep -nP 'tskey-auth-(?!fake)[A-Za-z0-9]{8,}' -- . | grep -vP 'tskey-auth-(fake|fromenv|wrong|xxxxxxxx)'; then
             echo '::error::real-looking Tailscale key committed'; exit 1
           fi
           # node credentials from fixtures must never leak outside the fixture/example files
