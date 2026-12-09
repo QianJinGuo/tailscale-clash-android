@@ -26,7 +26,7 @@ The test-suite drives the phone scripts through `tests/bin/adb`, a stateful fake
 python3 -m unittest discover -s tests        # green
 bash -n scripts/clash_api.sh                 # shell syntax
 # if you touched user-facing docs, this must print nothing:
-grep -rnE 'tskey-auth-[A-Za-z0-9]{8,}' README.md README.zh-CN.md docs/ scripts/ tests/
+grep -rnE 'tskey-auth-[A-Za-z0-9]{8,}' README.md README.zh-CN.md docs/ scripts/ tests/ | grep -vP 'tskey-auth-(fake|xxxxxxxx|fromenv|wrong)'
 grep -rnE 'password-(a|b)' --include='*.yaml' . | grep -v tests/fixtures | grep -v examples   # only fake fixtures
 ```
 

@@ -55,6 +55,7 @@ jobs:
           if git ls-files | grep -E '\.yaml$' | grep -vE '(tests/fixtures|examples|\.github)'; then
             echo '::error::unexpected yaml file committed'; exit 1
           fi
-      - name: Check the no-secrets greps from CONTRIBUTING.md
+      - name: Docs must not contain real-looking keys
         run: |
-          ! grep -rnE 'tskey-auth-[A-Za-z0-9]{8,}' README.md README.zh-CN.md docs/ scripts/ | grep -v 'tskey-auth-fake'
+          # placeholder forms (xxxxxxxx) are fine; anything else that long is not
+          ! grep -rnE 'tskey-auth-[A-Za-z0-9]{8,}' README.md README.zh-CN.md docs/ scripts/ | grep -vP 'tskey-auth-(fake|xxxxxxxx)'
