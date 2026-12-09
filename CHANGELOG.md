@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **English-only repository.** All script output, comments and tests were translated; `README.zh-CN.md` and `docs/REPORT.zh-CN.md` were removed; the architecture diagram and the GitHub description were rewritten in English. Behaviour is unchanged apart from message wording. Where the guide describes a phone tap, the Chinese CMFA UI label stays quoted in parentheses (operation data, not documentation language).
+
 ## [1.0.0] - 2026-12-09
 
 First public release. Everything below was verified on a real device (OnePlus PKR110, Android 16, CMFA 2.11.33, unrooted) unless marked otherwise.
