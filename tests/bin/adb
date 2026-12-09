@@ -1,24 +1,37 @@
 #!/usr/bin/env python3
 """A stand-in for the real `adb`, so the test-suite can exercise the phone scripts without a phone.
 
-Put tests/bin first on PATH and set CLASH_SERIAL to anything (CLASH_SECRET is ignored). It answers the
-Clash diagnostic API with a small canned world and remembers every `curl https://host/`, echoing those
-hosts back as kernel log lines the next time a log file is read — which is exactly what the real
-scripts rely on.
+Put tests/bin first on PATH and set CLASH_SERIAL to anything (CLASH_SECRET is ignored). `adb forward`
+starts a small HTTP server on the requested local port that answers the Clash diagnostic API; every
+`adb shell "curl https://host/"` is remembered and streamed back as kernel log lines on the next
+`/logs` request — which is exactly what the real scripts rely on.
 
     one Tailscale outbound; per-device address rule for 100.101.102.103
     MagicDNS answers for *.example.ts.net
     192.168.0.1 never answers (used to exercise "only on one side" in the regression compare)
+
+Test knobs:
+    FAKE_ADB_RULES=whole         report the whole-range address rule instead of the per-device one
+    FAKE_ADB_NO_CURL=1           the phone has no curl (`command -v curl` fails)
+    FAKE_ADB_DECOY=1             prepend an unrelated 100.x:443 kernel log line
+    FAKE_ADB_NO_LOG_FOR=a,b      do not log dials to these hosts
+    FAKE_ADB_LOG_TARGET_AS_IP=1  log my-laptop.example.ts.net dials as its resolved 100.x address
 """
 import json
 import os
 import re
+import signal
+import socket
+import subprocess
 import sys
 import tempfile
+import threading
 import time
+import urllib.parse
 import uuid
 
 STATE_DIR = os.environ.get('FAKE_ADB_STATE') or os.path.join(tempfile.gettempdir(), 'fake-adb-state')
+FORWARD_DIR = os.path.join(STATE_DIR, 'forwards')
 RULES = [
     {'index': 0, 'type': 'DomainSuffix', 'payload': 'ts.net', 'proxy': 'Tailscale'},
     {'index': 1, 'type': 'IPCIDR',
@@ -60,6 +73,8 @@ def take():
     if os.path.isdir(STATE_DIR):
         for fn in sorted(os.listdir(STATE_DIR)):
             path = os.path.join(STATE_DIR, fn)
+            if not os.path.isfile(path):
+                continue
             try:
                 with open(path) as f:
                     entries.append(f.read())
@@ -72,9 +87,16 @@ def take():
     return entries
 
 
+def decoy_line():
+    """An unrelated connection on port 443 to some 100.x host: the old substring filter in ts_check.py
+    would mistake it for the target."""
+    return json.dumps({'type': 'info', 'payload': '[TCP] 172.19.0.1:49999 --> 100.64.1.2:443 match Match using Proxy[node-a]'})
+
+
 def log_lines(entries):
     """Turn remembered requests into kernel log lines, the way mihomo reports them."""
     out = []
+    skip = {h for h in (os.environ.get('FAKE_ADB_NO_LOG_FOR') or '').split(',') if h}
     for n, entry in enumerate(entries):
         parts = entry.split()
         if parts[0] == 'https':
@@ -83,7 +105,12 @@ def log_lines(entries):
                 out.append(json.dumps({'type': 'info', 'payload': '[TCP] 172.19.0.1:%d --> %s:443 %s' % (40000 + n, parts[1], r)}))
             continue
         host, port = parts[1], parts[2]
-        if host == '100.101.102.103' and port == '445':
+        if host in skip:
+            continue
+        if host == 'my-laptop.example.ts.net' and os.environ.get('FAKE_ADB_LOG_TARGET_AS_IP'):
+            out.append(json.dumps({'type': 'info', 'payload': '[TCP] 172.19.0.1:%d --> 100.101.102.103:%s match IPCIDR(100.101.102.103/32) using Tailscale'
+                                                              % (41000 + n, port)}))
+        elif host == '100.101.102.103' and port == '445':
             out.append(json.dumps({'type': 'warning', 'payload': '[TCP] dial Tailscale (match IPCIDR(100.101.102.103/32)) '
                                                               '172.19.0.1:%d --> %s:%s error: connect tcp %s:%s: connection refused'
                                                               % (41000 + n, host, port, host, port)}))
@@ -100,39 +127,192 @@ def log_lines(entries):
     return out
 
 
+def api_body(path):
+    """Canned diagnostic API response for a request path (query string included); None = 404."""
+    if path == '/version':
+        return '{"meta":true,"version":"fake-core-1.0"}'
+    if path == '/proxies/Tailscale':
+        return '{"name":"Tailscale","type":"Tailscale","udp":true}'
+    if path.startswith('/proxies/'):
+        return '{"message":"proxy not found"}'
+    if path.startswith('/providers/rules'):
+        return json.dumps({'providers': {'direct': {'vehicleType': 'HTTP', 'ruleCount': 5}}})
+    if path == '/rules':
+        return json.dumps({'rules': RULES})
+    if path.startswith('/dns/query'):
+        name = (urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get('name') or [''])[0]
+        if name == 'my-laptop.example.ts.net':
+            return '{"Status":0,"Answer":[{"data":"100.101.102.103"}]}'
+        if name.endswith('.example.ts.net'):
+            return '{"Status":3,"Authority":[{"data":"example.ts.net. example.ts.net. 17 28800 7200 604800 60"}]}'
+        return '{"Status":3}'
+    if path == '/configs':
+        return '{"mode":"rule","mixed-port":7897,"ipv6":false,"tcp-concurrent":true,"unified-delay":true,"sniffing":true}'
+    return None
+
+
+def serve(port):
+    """Run the forwarded diagnostic API until killed (or the safety timer fires)."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.0'
+
+        def log_message(self, *args):
+            pass
+
+        def _send(self, code, body):
+            data = body.encode('utf-8')
+            self.send_response(code)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _write_line(self, line):
+            self.wfile.write((line + '\n').encode('utf-8'))
+            self.wfile.flush()
+
+        def do_GET(self):
+            # P1-5 regression guard: a real controller answers //version with 404; never let a
+            # duplicate leading slash pass unnoticed.
+            if self.path.startswith('//') or '//' in self.path.split('?')[0]:
+                self._send(400, json.dumps({'message': 'malformed request path: duplicate slash'}))
+                return
+            if urllib.parse.urlsplit(self.path).path == '/logs':
+                self._stream_logs()
+                return
+            body = api_body(self.path)
+            if body is None:
+                self._send(404, '{"message":"not found"}')
+            else:
+                self._send(200, body)
+
+        def _stream_logs(self):
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            deadline = time.time() + 120
+            try:
+                if os.environ.get('FAKE_ADB_DECOY'):
+                    self._write_line(decoy_line())
+                while time.time() < deadline:
+                    for line in log_lines(take()):
+                        self._write_line(line)
+                    time.sleep(0.02)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return
+
+    httpd = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    threading.Timer(150, lambda: os._exit(0)).start()
+    httpd.serve_forever()
+
+
+def parse_port(spec):
+    m = re.fullmatch(r'tcp:(\d+)', spec)
+    return int(m.group(1)) if m else None
+
+
+def start_forward(local):
+    """Start a server for one forward and return its local port; None on failure."""
+    os.makedirs(FORWARD_DIR, exist_ok=True)
+    if local == 0:
+        s = socket.socket()
+        try:
+            s.bind(('127.0.0.1', 0))
+            local = s.getsockname()[1]
+        finally:
+            s.close()
+    proc = subprocess.Popen(
+        [sys.executable, os.path.abspath(__file__), '--serve', str(local)],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True, close_fds=True,
+    )
+    for _ in range(200):
+        try:
+            with socket.create_connection(('127.0.0.1', local), 0.05):
+                with open(os.path.join(FORWARD_DIR, 'tcp-%d.pid' % local), 'w') as f:
+                    f.write(str(proc.pid))
+                return local
+        except OSError:
+            time.sleep(0.01)
+    proc.kill()
+    return None
+
+
+def remove_forward(port):
+    path = os.path.join(FORWARD_DIR, 'tcp-%d.pid' % port)
+    try:
+        with open(path) as f:
+            pid = int(f.read().strip())
+    except (OSError, ValueError):
+        return 0
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        pass
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    return 0
+
+
+def remove_all_forwards():
+    if os.path.isdir(FORWARD_DIR):
+        for fn in os.listdir(FORWARD_DIR):
+            m = re.fullmatch(r'tcp-(\d+)\.pid', fn)
+            if m:
+                remove_forward(int(m.group(1)))
+    return 0
+
+
+def forward(args):
+    """Handle `adb forward ...`; mirrors the real command's output (the local port)."""
+    if not args:
+        return 1
+    if args[0] == '--remove-all':
+        return remove_all_forwards()
+    if args[0] == '--remove':
+        port = parse_port(args[1]) if len(args) > 1 else None
+        return remove_forward(port) if port is not None else 1
+    if args[0] == '--list':
+        return 0
+    local = parse_port(args[0])
+    remote = parse_port(args[1]) if len(args) > 1 else None
+    if local is None or remote is None:
+        return 1
+    port = start_forward(local)
+    if port is None:
+        return 1
+    print(port)
+    return 0
+
+
 def main(argv):
+    rest = argv[1:]
+    if rest[:1] == ['--serve'] and len(rest) >= 2:
+        serve(int(rest[1]))
+        return 0
+    if 'forward' in rest:
+        return forward(rest[rest.index('forward') + 1:])
     cmd = ''
     for i, a in enumerate(argv):
         if a in ('shell', 'exec-out') and i + 1 < len(argv):
             cmd = ' '.join(argv[i + 1:])
             break
     out = ''
-    if 'cat /data/local/tmp/' in cmd:
-        out = '\n'.join(log_lines(take()))
-    elif '/version' in cmd:
-        out = '{"meta":true,"version":"fake-core-1.0"}'
-    elif '/proxies/Tailscale' in cmd:
-        out = '{"name":"Tailscale","type":"Tailscale","udp":true}'
-    elif '/proxies/' in cmd:
-        out = '{"message":"proxy not found"}'
-    elif '/providers/rules' in cmd:
-        out = json.dumps({'providers': {'direct': {'vehicleType': 'HTTP', 'ruleCount': 5}}})
-    elif '/rules' in cmd:
-        out = json.dumps({'rules': RULES})
-    elif '/dns/query' in cmd:
-        name = re.search(r'name=([^&\s]+)', cmd).group(1)
-        if name == 'my-laptop.example.ts.net':
-            out = '{"Status":0,"Answer":[{"data":"100.101.102.103"}]}'
-        elif name.endswith('.example.ts.net'):
-            out = '{"Status":3,"Authority":[{"data":"example.ts.net. example.ts.net. 17 28800 7200 604800 60"}]}'
+    rc = 0
+    if 'command -v curl' in cmd:
+        if os.environ.get('FAKE_ADB_NO_CURL'):
+            rc = 1
         else:
-            out = '{"Status":3}'
-    elif '/configs' in cmd:
-        out = '{"mode":"rule","mixed-port":7897,"ipv6":false,"tcp-concurrent":true,"unified-delay":true,"sniffing":true}'
-    elif '/logs' in cmd:
-        out = '4242' if 'echo $!' in cmd else ''
-    elif '127.0.0.1:9090' in cmd:
-        out = '{"message":"not found"}'
+            out = '/system/bin/curl'
+    elif 'cat /data/local/tmp/' in cmd:
+        lines = log_lines(take())
+        if os.environ.get('FAKE_ADB_DECOY'):
+            lines.insert(0, decoy_line())
+        out = '\n'.join(lines)
     elif 'generate_204' in cmd:
         out = '204'
     elif '%{remote_ip}' in cmd:
@@ -147,7 +327,7 @@ def main(argv):
                 record('http %s %s' % (t.group(1), t.group(2)))
                 out = '000 rc=0'
     sys.stdout.write(out + ('\n' if out else ''))
-    return 0
+    return rc
 
 
 if __name__ == '__main__':

@@ -56,6 +56,12 @@ Two adb lessons learned the hard way:
 - **Never run `adb kill-server`.** The restarted server generates a new key; the phone must re-authorize. If the phone disconnects, check `adb devices` first and report honestly.
 - **A background process inside one `adb shell` command must redirect its output to a file**, otherwise the command never returns.
 
+## Requirements on the phone
+
+- **`curl` for the network probes.** `ts_check.py` tests the proxy and dials the target from the phone, and `route_probe.py` makes the phone visit each host. Most stock Android builds do not ship `curl`; install it (e.g. Termux) or skip those probes. The diagnostic API itself is reached through `adb forward` and needs no phone-side `curl`; the scripts print an explicit "phone-side curl is missing" error instead of pretending the core is down.
+- **System language.** The UI automation below taps labels from a Chinese-language system (浏览文件, 导入, 保存, …). On another language, match the equivalent labels and re-verify each screen with `ui_find.py`; after a CMFA UI update, dump the screen and locate the control before tapping.
+- **Battery and background.** Disable battery optimization for CMFA, allow background activity, and lock CMFA in the recents screen (on vendor ROMs, allow auto-start). Otherwise Android can kill the core while the screen is off, taking the VPN and the Tailscale node with it.
+
 ## Environment variables
 
 ```bash
@@ -102,7 +108,7 @@ python3 scripts/make_config.py --in original.yaml --out merged.yaml \
     --hostname my-phone --auth-key-file key.txt --peers peers.txt --pin tcp-concurrent,sniffer
 ```
 
-`make_config.py` only ever **adds**: one outbound, the leading rules, the DNS policy — everything else is byte-compared by its built-in self-check (`verify_merged.py`, exit code 0 = OK). Address rules default to **per-device `/32`** (no carrier-CGNAT side effects); `--whole-range` is the simpler but flawed alternative. If the original `dns:` block was never active (`enable: false` / absent), the tool replaces it with the CMFA built-in DNS equivalent plus the MagicDNS policy — that is what the app was really using.
+`make_config.py` only ever **adds**: one outbound, the leading rules, the DNS policy — everything else is byte-compared by its built-in self-check (`verify_merged.py`, exit code 0 = OK). Address rules default to **per-device `/32`** (no carrier-CGNAT side effects); `--whole-range` is the simpler but flawed alternative. The computer running `peer_rules.py` is included too (it is `Self`, not `Peer`, in `tailscale status`); pass `--exclude <phone-name>` if you do not want the phone's own node in the list. If the original `dns:` block was never active (`enable: false` / absent), the tool replaces it with the CMFA built-in DNS equivalent plus the MagicDNS policy — that is what the app was really using.
 
 Before touching the phone, confirm with the user: what will change, the rollback (section below), and the DNS reasoning.
 
@@ -126,6 +132,8 @@ Then on the phone (every tap verified with `ui_find.py` / screenshots):
 4. Back — the file size should now match the config; back to the properties page
 5. **Save** (保存) — a short "downloading external resources" runs; the active profile is not interrupted
 6. Profiles page → **tap the new card** to activate
+
+These labels come from a Chinese-language system; see *Requirements on the phone* for the language caveat and the `ui_find.py` fallback when the UI changes.
 
 Then **delete the pushed file from the phone** (`adb shell rm /sdcard/Download/merged.yaml`) — it holds credentials.
 
@@ -237,10 +245,12 @@ Also: group selections are stored **per profile** and re-applied on load (API ch
 ## Diagnostic API quick reference
 
 ```bash
-adb -s <serial> shell "curl -s -m 10 -H 'Authorization: Bearer <secret>' 'http://127.0.0.1:9090/version'"
+port=$(adb -s <serial> forward tcp:0 tcp:9090)
+curl -s -H 'Authorization: Bearer <secret>' "http://127.0.0.1:$port/version"
+adb -s <serial> forward --remove "tcp:$port"
 ```
 
-(`scripts/clash_api.sh` wraps this; quote endpoints containing `&`.) Key endpoints: `/version` (no answer = core down) · `/proxies`, `/proxies/<name>` · `/rules` (**IP-CIDR rules report `type:"IPCIDR"`, all caps**) · `/providers/rules` · `/configs` (no DNS; sniffer shows as `sniffing`) · `/dns/query?name=…&type=A` (real upstream answers, not fake-IPs) · `/logs?level=info|debug` (stream) · `PUT /proxies/<group>`, `PUT /providers/rules/<name>`.
+(`scripts/clash_api.sh` wraps this and removes the forward itself; quote endpoints containing `&`.) Key endpoints: `/version` (no answer = core down) · `/proxies`, `/proxies/<name>` · `/rules` (**IP-CIDR rules report `type:"IPCIDR"`, all caps**) · `/providers/rules` · `/configs` (no DNS; sniffer shows as `sniffing`) · `/dns/query?name=…&type=A` (real upstream answers, not fake-IPs) · `/logs?level=info|debug` (stream) · `PUT /proxies/<group>`, `PUT /providers/rules/<name>`.
 
 Kernel log lines worth knowing: `[TCP] … match DomainSuffix(ts.net) using <name>` / `match IPCIDR(...) using <name>` = connected through Tailscale · `dial <name> … connection refused` = packet reached the peer, port closed · `dial <name> … i/o timeout` = no answer · `[Tailscale](<name>) …` = the embedded node's own logs · `[ICMP] … using DIRECT` / `using fake ping echo` = how the core handles ping.
 

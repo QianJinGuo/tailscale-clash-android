@@ -6,6 +6,8 @@ Usage:
 
 Options:
     --expect-key <file-or-key>  the Tailscale outbound must carry this auth key (a readable file is loaded)
+    --expect-key-env <VAR>      read the expected auth key from this environment variable; unlike
+                                --expect-key, the secret never appears in the process command line
     --expect-no-key             the Tailscale outbound must NOT carry an auth-key (login-link mode)
     --allow-dns-replace         allow the dns block to differ from the original (for rewriting an
                                 inactive dns block into the CMFA built-in equivalent + Tailscale policy)
@@ -111,6 +113,7 @@ def main():
     ap.add_argument('original')
     ap.add_argument('merged')
     ap.add_argument('--expect-key')
+    ap.add_argument('--expect-key-env')
     ap.add_argument('--expect-no-key', action='store_true')
     ap.add_argument('--allow-dns-replace', action='store_true')
     ap.add_argument('--allow-top', default='')
@@ -125,6 +128,9 @@ def main():
         sys.exit(2)
     if args.expect_key and args.expect_no_key:
         print('problem: --expect-key and --expect-no-key are mutually exclusive')
+        sys.exit(2)
+    if args.expect_key_env and (args.expect_key or args.expect_no_key):
+        print('problem: --expect-key-env cannot be combined with --expect-key or --expect-no-key')
         sys.exit(2)
 
     peers = []
@@ -211,6 +217,12 @@ def main():
             problem('the given auth key is empty')
         elif ts.get('auth-key') != expected:
             problem('the Tailscale auth-key does not match the given auth key (or is missing)')
+    elif args.expect_key_env:
+        expected = (os.environ.get(args.expect_key_env) or '').strip()
+        if not expected:
+            problem('the environment variable %s is empty or unset' % args.expect_key_env)
+        elif ts.get('auth-key') != expected:
+            problem('the Tailscale auth-key does not match the key in %s (or is missing)' % args.expect_key_env)
     if args.expect_no_key and ts.get('auth-key'):
         problem('login-link mode was selected, but the Tailscale outbound carries an auth-key')
 

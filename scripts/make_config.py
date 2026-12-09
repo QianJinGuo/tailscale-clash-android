@@ -124,7 +124,11 @@ def build(orig, args, auth_key, peers):
     ts = {'name': name, 'type': 'tailscale', 'hostname': args.hostname}
     if auth_key:
         ts['auth-key'] = auth_key
-        verify_flags += ['--expect-key', args.auth_key_file or auth_key]  # pass the file when possible: keeps the key out of process listings
+        if args.auth_key_file:
+            verify_flags += ['--expect-key', args.auth_key_file]  # a path, not the secret
+        else:
+            # pass the secret in the child's environment, never in its command line
+            verify_flags += ['--expect-key-env', 'TS_AUTH_KEY']
     else:
         verify_flags.append('--expect-no-key')
     if args.control_url:
@@ -236,9 +240,14 @@ def main():
     auth_key = read_key(args)
     new, verify_flags, mode = build(orig, args, auth_key, peers)
 
-    with open(args.outfile, 'w', encoding='utf-8') as f:
+    # Create the file with 0600 from the first instant: opening it normally would expose the
+    # credentials to the default umask (usually 0644) until a later chmod. fchmod also tightens a
+    # pre-existing output file before any sensitive content is written.
+    fd = os.open(args.outfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    if hasattr(os, 'fchmod'):  # not available on Windows; the create mode still applies elsewhere
+        os.fchmod(fd, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
         yaml.safe_dump(new, f, allow_unicode=True, sort_keys=False, default_flow_style=False)
-    os.chmod(args.outfile, 0o600)
     print('generated %s: outbound %s, %d rules added, dns block: %s' % (
         args.outfile, args.name, len(new['rules']) - len(orig.get('rules') or []),
         'kept from the original' if mode == 'keep' else 'CMFA built-in equivalent'))
@@ -250,7 +259,13 @@ def main():
     if not os.path.isfile(checker):
         print('note: verify_merged.py not found next to this script; self-check skipped')
         return 0
-    result = subprocess.run([sys.executable, checker, args.infile, args.outfile] + verify_flags, capture_output=True)
+    # The key from the environment / --auth-key goes to the checker through the environment, not
+    # through argv: command lines are visible in `ps` to every local user.
+    child_env = dict(os.environ)
+    if auth_key and not args.auth_key_file:
+        child_env['TS_AUTH_KEY'] = auth_key
+    result = subprocess.run([sys.executable, checker, args.infile, args.outfile] + verify_flags,
+                            capture_output=True, env=child_env)
     print(result.stdout.decode('utf-8', 'replace').rstrip())
     if result.returncode != 0:
         print('self-check failed (exit %d): fix the problems listed above' % result.returncode)

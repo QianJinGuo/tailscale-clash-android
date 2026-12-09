@@ -1,5 +1,7 @@
 """make_config.py — the one-command generator."""
+import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -81,6 +83,64 @@ class MakeConfig(unittest.TestCase):
         self.assert_ok(proc)
         self.assertEqual(self.load(path)['proxies'][-1]['auth-key'], 'tskey-auth-fromenv')
         self.assertNotIn('tskey-auth-fromenv', proc.stdout + proc.stderr)
+
+    def test_key_is_passed_to_the_checker_through_the_environment(self):
+        """The child's argv must not contain the key; the environment carries it instead."""
+        script = os.path.join(self.dir, 'make_config.py')
+        shutil.copyfile(helpers.script('make_config.py'), script)
+        with open(os.path.join(self.dir, 'verify_merged.py'), 'w', encoding='utf-8') as f:
+            f.write('import json, os, sys\n'
+                    'print(json.dumps({"argv": sys.argv[1:], "env_key": os.environ.get("TS_AUTH_KEY")}))\n'
+                    'sys.exit(0)\n')
+        out = os.path.join(self.dir, 'child.yaml')
+        proc = helpers.run([sys.executable, script, '--in', helpers.fixture('original.yaml'),
+                            '--out', out, '--hostname', 'my-phone', '--peers', PEERS],
+                           env={'TS_AUTH_KEY': 'tskey-auth-fromenv'})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        payload = json.loads([l for l in proc.stdout.splitlines() if l.startswith('{')][0])
+        self.assertNotIn('tskey-auth-fromenv', ' '.join(payload['argv']))
+        self.assertIn('--expect-key-env', payload['argv'])
+        self.assertEqual(payload['env_key'], 'tskey-auth-fromenv')
+
+    def test_key_file_is_passed_by_path_not_by_value(self):
+        script = os.path.join(self.dir, 'make_config.py')
+        shutil.copyfile(helpers.script('make_config.py'), script)
+        with open(os.path.join(self.dir, 'verify_merged.py'), 'w', encoding='utf-8') as f:
+            f.write('import json, os, sys\n'
+                    'print(json.dumps({"argv": sys.argv[1:], "env_key": os.environ.get("TS_AUTH_KEY")}))\n'
+                    'sys.exit(0)\n')
+        out = os.path.join(self.dir, 'child.yaml')
+        proc = helpers.run([sys.executable, script, '--in', helpers.fixture('original.yaml'),
+                            '--out', out, '--hostname', 'my-phone', '--peers', PEERS,
+                            '--auth-key-file', KEY], env={'TS_AUTH_KEY': None})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        payload = json.loads([l for l in proc.stdout.splitlines() if l.startswith('{')][0])
+        self.assertIn('--expect-key', payload['argv'])
+        self.assertNotIn(KEY_VALUE, ' '.join(payload['argv']))
+        self.assertIsNone(payload['env_key'])
+
+    def test_output_is_0600_from_the_first_write(self):
+        """If writing fails after the file is opened, the partial file must still be private.
+
+        A sitecustomize hook makes yaml.safe_dump raise: the old open(..., 'w') left the file at the
+        umask mode (0644) because the late chmod never ran; os.open(..., 0o600) never exposes it.
+        """
+        hook_dir = os.path.join(self.dir, 'hook')
+        os.mkdir(hook_dir)
+        with open(os.path.join(hook_dir, 'sitecustomize.py'), 'w', encoding='utf-8') as f:
+            f.write('import yaml\n'
+                    'def _fail(*args, **kwargs):\n'
+                    '    raise RuntimeError("simulated dump failure")\n'
+                    'yaml.safe_dump = _fail\n')
+        out = os.path.join(self.dir, 'partial.yaml')
+        with open(out, 'w', encoding='utf-8') as f:
+            f.write('placeholder')
+        os.chmod(out, 0o644)
+        proc = helpers.py('make_config.py', '--in', helpers.fixture('original.yaml'), '--out', out,
+                          '--hostname', 'my-phone', '--peers', PEERS,
+                          env={'PYTHONPATH': hook_dir})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(stat.S_IMODE(os.stat(out).st_mode), 0o600)
 
     def test_dns_off_original_gets_builtin_equivalent(self):
         proc, path = self.make('--peers', PEERS, orig='original-dns-off.yaml')

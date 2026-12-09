@@ -12,22 +12,29 @@ Usage (needs CLASH_SERIAL=<adb serial> and CLASH_SECRET=<external-controller sec
     python3 route_probe.py parse raw.log ...
                                convert captured /logs raw lines into a result table (debugging)
 Environment variables:
-    CLASH_ADDR=127.0.0.1:9090     diagnostic API address (default)
+    CLASH_ADDR=127.0.0.1:9090     diagnostic API address on the phone (default). It is reached through
+                                   `adb forward`, so the phone needs no curl for the API calls.
     ROUTE_PROBE_PAUSE=1           wait-time multiplier. Keep 1 on a real phone; lower it in automated tests.
 
-How it works: start capturing the core's info log, make the phone visit each host (https://host/),
-then stop. The core logs one line per connection:
+How it works: start capturing the core's info log through the diagnostic API, make the phone visit
+each host (https://host/), then stop. The core logs one line per connection:
     [TCP] 172.19.0.1:port --> host:443 match <rule> using <group>[<node>]
 The result table has one line per domain: domain, matched rule, group. The concrete node in brackets
 is excluded from comparisons (a url-test group switching nodes is normal). Compare requires rule AND
 group to be identical; hosts seen on only one side are listed separately (usually a transient miss).
+The host visits run curl on the phone; if curl is missing the run stops with an explicit message.
 Output contains your group and node names; mask them before sharing.
 """
+import atexit
+import http.client
 import json
 import os
 import re
+import shlex
+import socket
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -49,6 +56,10 @@ www.aliyun.com www.apple.com weixin.qq.com www.163.com www.douyin.com www.xiaoho
 www.cloud.tencent.com mirrors.aliyun.com 192.168.0.1 223.5.5.5 8.8.8.8""".split()
 
 LINE = re.compile(r'-->\s(\S+?):\d+\s(match .*)$')
+HOSTNAME = re.compile(r'(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*'
+                      r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?')
+IPV4 = re.compile(r'\d{1,3}(?:\.\d{1,3}){3}')
+CURL_MISSING = 'phone-side curl is missing: most stock Android builds do not ship curl; install it or probe the hosts manually'
 
 
 def adb(remote, timeout=20):
@@ -59,6 +70,102 @@ def adb(remote, timeout=20):
     except subprocess.TimeoutExpired:
         return '', -1
     return p.stdout.decode('utf-8', 'replace'), p.returncode
+
+
+def adb_cmd(args, timeout=20):
+    """Run an adb subcommand without a shell; returns (stdout, exit code)."""
+    try:
+        p = subprocess.run(['adb', '-s', SERIAL] + args, capture_output=True, timeout=timeout)
+    except FileNotFoundError:
+        sys.exit('environment error: adb not found')
+    except subprocess.TimeoutExpired:
+        return '', -1
+    return p.stdout.decode('utf-8', 'replace').strip(), p.returncode
+
+
+def api_port():
+    """Validate CLASH_ADDR and return the phone-side API port (the API is reached through adb forward)."""
+    host, _, port = ADDR.rpartition(':')
+    if host not in ('127.0.0.1', 'localhost', '[::1]') or not port.isdigit() or not 1 <= int(port) <= 65535:
+        sys.exit('problem: CLASH_ADDR must be a loopback address:port such as 127.0.0.1:9090 '
+                 '(the API is reached through adb forward), got %r' % ADDR)
+    return int(port)
+
+
+_forward_port = None
+
+
+def _remove_forward():
+    if _forward_port is None:
+        return
+    try:
+        subprocess.run(['adb', '-s', SERIAL, 'forward', '--remove', 'tcp:%d' % _forward_port],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def forward_port():
+    """Forward a free host port to the phone's diagnostic API; returns the host-side port."""
+    global _forward_port
+    if _forward_port is None:
+        out, rc = adb_cmd(['forward', 'tcp:0', 'tcp:%d' % api_port()])
+        if rc != 0 or not out.isdigit():
+            sys.exit('problem: adb forward failed (%s); is the phone connected and authorized?' % (out or 'no output'))
+        _forward_port = int(out)
+        atexit.register(_remove_forward)
+    return _forward_port
+
+
+class LogStream:
+    """Capture the core's info log through the diagnostic API while the phone visits the hosts."""
+
+    def __init__(self, timeout=10):
+        self.lines = []
+        self._conn = http.client.HTTPConnection('127.0.0.1', forward_port(), timeout=timeout)
+        self._conn.request('GET', '/logs?level=info', headers={'Authorization': 'Bearer ' + SECRET})
+        self._resp = self._conn.getresponse()
+        # A close-delimited response takes the socket away from HTTPConnection; keep it so stop()
+        # can shut it down before closing the buffered reader (closing that first would block on
+        # the read in progress in the capture thread).
+        self._sock = getattr(getattr(self._resp, 'fp', None), 'raw', None)
+        self._sock = getattr(self._sock, '_sock', None) or self._conn.sock
+        self._thread = threading.Thread(target=self._read, daemon=True)
+        self._thread.start()
+
+    def _read(self):
+        try:
+            for raw in self._resp:
+                self.lines.append(raw.decode('utf-8', 'replace').rstrip('\r\n'))
+        except (OSError, http.client.HTTPException):
+            pass
+
+    def stop(self):
+        """Close the stream and return the raw lines collected so far."""
+        if self._sock is not None:
+            try:
+                self._sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        self._thread.join(timeout=5)
+        try:
+            self._resp.close()
+        except OSError:
+            pass
+        self._conn.close()
+        return self.lines
+
+
+_phone_curl = None
+
+
+def phone_has_curl():
+    """True when the phone has curl; the host visits run on the phone, so this needs phone-side curl."""
+    global _phone_curl
+    if _phone_curl is None:
+        out, rc = adb('command -v curl', 10)
+        _phone_curl = rc == 0 and bool(out.strip())
+    return _phone_curl
 
 
 def parse_logs(texts):
@@ -91,9 +198,18 @@ def strip_node(route):
     return re.sub(r'\[.*\]$', '', route)
 
 
+def valid_host(host):
+    """True for a legal hostname or IPv4 address; the value is interpolated into a phone-side URL."""
+    if IPV4.fullmatch(host):
+        return all(0 <= int(o) <= 255 for o in host.split('.'))
+    return bool(HOSTNAME.fullmatch(host)) and len(host) <= 253
+
+
 def run(args):
     if not SERIAL or not SECRET:
         sys.exit('run needs both CLASH_SERIAL=<adb serial> and CLASH_SECRET=<external-controller secret> in the environment')
+    if '\r' in SECRET or '\n' in SECRET:
+        sys.exit('problem: CLASH_SECRET must not contain newlines')
     hosts = HOSTS
     out_path = None
     i = 0
@@ -107,18 +223,27 @@ def run(args):
             i += 2
         else:
             sys.exit('unrecognized argument: %s' % args[i])
-    tag = '/data/local/tmp/route_probe_%d.log' % os.getpid()
-    pidf = tag + '.pid'
+    bad = [h for h in hosts if not valid_host(h)]
+    if bad:
+        sys.exit('problem: the host list contains entries that are not hostnames or IPv4 addresses: %s' % ', '.join(bad[:5]))
+    if not phone_has_curl():
+        sys.exit('problem: ' + CURL_MISSING)
+    stream, raw = None, None
     try:
-        adb("curl -s -N -m 300 -H 'Authorization: Bearer %s' '%s/logs?level=info' > %s 2>&1 < /dev/null & echo $! > %s" % (SECRET, ADDR, tag, pidf))
+        try:
+            stream = LogStream()
+        except (OSError, http.client.HTTPException) as e:
+            sys.exit('problem: cannot open the kernel log stream through adb forward: %s' % e)
         time.sleep(2 * PAUSE)
         with ThreadPoolExecutor(max_workers=6) as pool:
-            list(pool.map(lambda h: adb("curl -s -m 8 -o /dev/null https://%s/" % h, 14), hosts))
+            list(pool.map(lambda h: adb("curl -s -m 8 -o /dev/null %s" % shlex.quote('https://%s/' % h), 14), hosts))
         time.sleep(2 * PAUSE)
-        raw, _ = adb('kill "$(cat %s)" 2>/dev/null; sleep 1; cat %s; rm -f %s %s' % (pidf, tag, tag, pidf), 30)
+        raw = stream.stop()
+        stream = None
     finally:
-        adb('rm -f %s %s' % (tag, pidf))
-    table = parse_logs([raw])
+        if stream is not None:
+            stream.stop()
+    table = parse_logs(['\n'.join(raw)])
     lines = ['%s\t%s' % (h, table[h]) for h in hosts if h in table]
     print('\n'.join(lines))
     if out_path:

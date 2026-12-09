@@ -38,7 +38,7 @@ Phone (one VPN: Clash Meta)
 
 ## Quick start
 
-You need: a phone running [Clash Meta for Android](https://github.com/MetaCubeX/ClashMetaForAndroid) (tested 2.11.33 / core `alpha-ac017cd`), a [Tailscale](https://login.tailscale.com) account, a computer with Python, and (for the automated path) adb.
+You need: a phone running [Clash Meta for Android](https://github.com/MetaCubeX/ClashMetaForAndroid) (tested 2.11.33 / core `alpha-ac017cd`), a [Tailscale](https://login.tailscale.com) account, a computer with Python, and (for the automated path) adb. The diagnostic API is read through `adb forward`, so the phone needs no `curl` for it; the phone-side network probes do need `curl` on the phone, and the UI automation assumes a Chinese-language system (see [Requirements](#requirements)).
 
 ```bash
 # 1) Generate the merged config from your current profile ("only additions", nothing else changes)
@@ -80,7 +80,7 @@ New to Tailscale? Generate an auth key at `login.tailscale.com/admin/settings/ke
 | `clash_api.sh` / `ui_find.py` | Thin wrappers around the diagnostic API and uiautomator dumps, used by the guide |
 
 ```bash
-python3 -m unittest discover -s tests        # 66 tests, ~9 s, no phone needed
+python3 -m unittest discover -s tests        # 88 tests, no phone needed
 ```
 
 The test-suite drives every script through a **fake `adb`** with a canned phone: MagicDNS answers, per-device routing, a refused port, a device that never answers. The generator was also validated against a real-world 8 KiB airport profile: its output is byte-equivalent (parsed) to the config running on the author's phone.
@@ -114,6 +114,9 @@ Everything below was verified on a real device (OnePlus PKR110, Android 16, CMFA
 - Clash Meta for Android 2.11.33+ with a mihomo core that has the `tailscale` outbound (check: import the config; if `/proxies/Tailscale` is missing, your core lacks it)
 - Tailscale account (self-hosted Headscale should work via `--control-url`, untested)
 - Python 3.10+ for the scripts (only `make_config.py` / `verify_merged.py` need PyYAML); adb only for automation
+- **Phone-side `curl`** for the network probes: `ts_check.py` tests the proxy and dials the target from the phone, and `route_probe.py` makes the phone visit each host. Most stock Android builds do not ship `curl`; install it or skip those probes. The diagnostic API itself goes through `adb forward` and needs no phone-side `curl` — the scripts report an explicit "phone-side curl is missing" message instead of a dead core.
+- **System language:** the UI automation in [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md) taps labels from a Chinese-language system (e.g. 浏览文件, 导入, 保存). On another language, use the equivalent labels and re-verify each screen with `ui_find.py`; a CMFA UI redesign can invalidate the labels the same way.
+- **Android keep-alive:** disable battery optimization for Clash Meta for Android, allow background activity, and lock it in the recents screen (on vendor ROMs, allow auto-start). Without this, Android can kill the core — and with it the VPN and the Tailscale node — while the screen is off.
 
 ## Contributing & security
 

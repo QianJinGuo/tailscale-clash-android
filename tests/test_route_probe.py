@@ -88,6 +88,35 @@ class RunAgainstFakePhone(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn('CLASH_SECRET', p.stderr + p.stdout)
 
+    def test_run_rejects_a_host_with_shell_metacharacters(self):
+        with tempfile.TemporaryDirectory() as d:
+            hosts = os.path.join(d, 'hosts.txt')
+            with open(hosts, 'w') as f:
+                f.write('github.com;touch /tmp/route-probe-pwned\n')
+            p = helpers.py('route_probe.py', 'run', '--hosts', hosts, env=FAST)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('not hostnames or IPv4 addresses', p.stderr)
+        self.assertFalse(os.path.exists('/tmp/route-probe-pwned'))
+
+    def test_run_reports_missing_phone_curl(self):
+        with tempfile.TemporaryDirectory() as d:
+            hosts = os.path.join(d, 'hosts.txt')
+            with open(hosts, 'w') as f:
+                f.write('github.com\n')
+            p = helpers.py('route_probe.py', 'run', '--hosts', hosts, env=dict(FAST, FAKE_ADB_NO_CURL='1'))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('phone-side curl is missing', p.stderr)
+        self.assertNotIn('0 produced a routing result', p.stderr)
+
+    def test_run_rejects_non_loopback_clash_addr(self):
+        with tempfile.TemporaryDirectory() as d:
+            hosts = os.path.join(d, 'hosts.txt')
+            with open(hosts, 'w') as f:
+                f.write('github.com\n')
+            p = helpers.py('route_probe.py', 'run', '--hosts', hosts, env=dict(FAST, CLASH_ADDR='10.0.0.1:9090'))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('loopback', p.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

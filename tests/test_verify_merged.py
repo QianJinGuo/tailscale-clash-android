@@ -57,6 +57,28 @@ class VerifyMerged(unittest.TestCase):
         p = self.check(ORIG, MERGED, '--peers', PEERS, '--expect-key', 'tskey-auth-fakekeyfakekeyfakekeyfake')
         self.assertEqual(p.returncode, 0, p.stdout)
 
+    def test_expect_key_from_environment_ok(self):
+        p = helpers.py('verify_merged.py', ORIG, MERGED, '--peers', PEERS, '--expect-key-env', 'TS_AUTH_KEY',
+                       env={'TS_AUTH_KEY': 'tskey-auth-fakekeyfakekeyfakekeyfake'})
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertNotIn('tskey-auth-fakekey', p.stdout)
+
+    def test_expect_key_environment_missing_or_wrong(self):
+        p = helpers.py('verify_merged.py', ORIG, MERGED, '--peers', PEERS, '--expect-key-env', 'TS_AUTH_KEY',
+                       env={'TS_AUTH_KEY': None})
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('TS_AUTH_KEY is empty or unset', p.stdout)
+        p = helpers.py('verify_merged.py', ORIG, MERGED, '--peers', PEERS, '--expect-key-env', 'TS_AUTH_KEY',
+                       env={'TS_AUTH_KEY': 'tskey-auth-wrong'})
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('does not match the key in TS_AUTH_KEY', p.stdout)
+
+    def test_expect_key_env_is_exclusive(self):
+        p = self.check(ORIG, MERGED, '--peers', PEERS, '--expect-key-env', 'TS_AUTH_KEY',
+                       '--expect-key', KEY)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('cannot be combined', p.stdout)
+
     def test_whole_range_ok(self):
         def to_whole(data):
             data['rules'][1:4] = ['IP-CIDR,100.64.0.0/10,Tailscale,no-resolve']

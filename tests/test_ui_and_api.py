@@ -1,6 +1,7 @@
 """ui_find.py — locating controls in a uiautomator dump, and clash_api.sh — the adb wrapper."""
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -67,9 +68,31 @@ class ClashApi(unittest.TestCase):
         self.assertIn('proxy not found', p.stdout)
 
     def test_double_slash_is_tolerated(self):
-        p = helpers.run([helpers.script('clash_api.sh'), '//version'])
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, 'curl.log')
+            p = helpers.run([helpers.script('clash_api.sh'), '//version'], env={'FAKE_CURL_LOG': log})
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn('"meta":true', p.stdout)
+            with open(log, encoding='utf-8') as f:
+                call = f.read().splitlines()[-1]
+        url = [a for a in call.split() if a.startswith('http://')][-1]
+        self.assertNotIn('//version', url.replace('http://', '', 1))  # the fake API rejects //version
+
+    def test_triple_slash_is_tolerated(self):
+        p = helpers.run([helpers.script('clash_api.sh'), '///version'])
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn('"meta":true', p.stdout)
+        self.assertNotIn('duplicate slash', p.stdout)
+
+    def test_rejects_a_non_loopback_addr(self):
+        p = helpers.run([helpers.script('clash_api.sh'), '/version'], env={'CLASH_ADDR': '10.0.0.1:9090'})
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('loopback', p.stderr)
+
+    def test_rejects_a_malformed_method(self):
+        p = helpers.run([helpers.script('clash_api.sh'), '/version'], env={'CLASH_METHOD': 'GET;id'})
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('CLASH_METHOD', p.stderr)
 
     def test_environment_is_required(self):
         p = helpers.run([helpers.script('clash_api.sh'), '/version'], env={'CLASH_SECRET': None})

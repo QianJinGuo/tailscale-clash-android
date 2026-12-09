@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Log the curl command line when FAKE_CURL_LOG is set, then run the real curl.
+# clash_api.sh is tested through this wrapper so the URL can be inspected before curl normalizes
+# duplicate slashes (curl rewrites //version to /version, hiding the bug from the server).
+if [ -n "${FAKE_CURL_LOG:-}" ]; then
+    printf '%s\n' "$*" >> "$FAKE_CURL_LOG"
+fi
+bindir="$(cd "$(dirname "$0")" && pwd)"
+PATH="${PATH//$bindir:/}"
+export PATH
+exec curl "$@"

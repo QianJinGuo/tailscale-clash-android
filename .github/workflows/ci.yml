@@ -24,6 +24,12 @@ jobs:
       - name: Syntax-check shell scripts
         run: |
           for f in scripts/*.sh; do bash -n "$f"; done
+      - name: Shellcheck
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y shellcheck
+          fi
+          shellcheck scripts/*.sh
       - name: Compile all Python scripts
         run: python -m compileall -q scripts tests
       - name: Run tests (no phone, no credentials)
@@ -41,16 +47,30 @@ jobs:
           fetch-depth: 0
       - name: Scan the whole history for credential-shaped strings
         run: |
+          set -euo pipefail
+          # `git grep` without a revision only scans the working tree; walk every commit instead.
+          tmp=$(mktemp)
           # auth keys and the test key prefix must never appear outside the deliberately-fake fixtures
           # real-looking Tailscale keys must never be committed (fixtures use the 'fake' prefix)
-          if git grep -nP 'tskey-auth-(?!fake)[A-Za-z0-9]{8,}' -- . | grep -vP 'tskey-auth-(fake|fromenv|wrong|xxxxxxxx)'; then
-            echo '::error::real-looking Tailscale key committed'; exit 1
+          git rev-list --all | while IFS= read -r commit; do
+            git grep -nE 'tskey-auth-[A-Za-z0-9]{8,}' "$commit" -- . || true
+          done | grep -vE 'tskey-auth-(fake|fromenv|wrong|xxxxxxxx)' > "$tmp" || true
+          if [ -s "$tmp" ]; then
+            cat "$tmp"
+            echo '::error::real-looking Tailscale key committed'
+            exit 1
           fi
           # node credentials from fixtures must never leak outside the fixture/example files
           # the fake fixture credentials must only ever appear inside fixtures, examples, or code that mentions them as strings
-          if git grep -nE 'password-[ab]:' -- ':!tests/fixtures' ':!examples'; then
-            echo '::error::fixture-style credential line leaked outside fixtures'; exit 1
+          git rev-list --all | while IFS= read -r commit; do
+            git grep -nE 'password-[ab]:' "$commit" -- ':!tests/fixtures' ':!examples' || true
+          done > "$tmp" || true
+          if [ -s "$tmp" ]; then
+            cat "$tmp"
+            echo '::error::fixture-style credential line leaked outside fixtures'
+            exit 1
           fi
+          rm -f "$tmp"
           # merged-config backups: a committed 0600 yaml with proxies is suspicious
           if git ls-files | grep -E '\.yaml$' | grep -vE '(tests/fixtures|examples|\.github)'; then
             echo '::error::unexpected yaml file committed'; exit 1

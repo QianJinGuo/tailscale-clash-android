@@ -7,6 +7,10 @@ dies. One /32 per tailnet device has no side effect. Devices added later remain 
 MagicDNS name (the DOMAIN-SUFFIX,ts.net rule covers them); regenerate this fragment when you also
 want to reach them by address.
 
+The computer running this command is itself a tailnet device, reported by `tailscale status` under
+`Self` rather than `Peer`; its IPv4 addresses are included by default. Use --exclude to leave a
+device out (for example the phone itself, which does not need a route to its own address).
+
 Usage (on any computer already joined to the tailnet):
     python3 peer_rules.py                     print a YAML rules fragment; paste it right after the
                                               domain rule at the top of `rules`
@@ -14,6 +18,7 @@ Usage (on any computer already joined to the tailnet):
 Options:
     --name <outbound>     the Tailscale outbound name (default Tailscale)
     --local-api           additionally emit 100.100.100.100/32 (Tailscale's local API address)
+    --exclude <name-or-ip>  leave this device out; accepts a hostname or an IPv4 address, repeatable
 `tailscale status --json` can also be piped in on stdin.
 """
 import json
@@ -25,6 +30,7 @@ import sys
 def main():
     args = sys.argv[1:]
     ips_file, name, local_api = None, 'Tailscale', False
+    excludes = set()
     i = 0
     while i < len(args):
         if args[i] == '--ips' and i + 1 < len(args):
@@ -33,6 +39,9 @@ def main():
             name, i = args[i + 1], i + 2
         elif args[i] == '--local-api':
             local_api, i = True, i + 1
+        elif args[i] == '--exclude' and i + 1 < len(args):
+            excludes.add(args[i + 1].strip().lower())
+            i += 2
         else:
             sys.exit('unrecognized argument: %s\n\n%s' % (args[i], __doc__))
     if sys.stdin.isatty():
@@ -47,14 +56,29 @@ def main():
     except ValueError:
         sys.exit('input is not valid JSON (expected the output of tailscale status --json)')
 
-    peers = []
-    for p in (status.get('Peer') or {}).values():
+    # `Self` is the computer running this command; `Peer` holds every other device. Both are
+    # tailnet devices the phone may need to reach, so merge them and collapse duplicate addresses.
+    nodes = []
+    if isinstance(status.get('Self'), dict):
+        nodes.append(status['Self'])
+    peer_map = status.get('Peer') or {}
+    if isinstance(peer_map, dict):
+        nodes.extend(p for p in peer_map.values() if isinstance(p, dict))
+
+    peers, seen = [], set()
+    for p in nodes:
+        host = re.sub(r'[^A-Za-z0-9._-]+', '-', str(p.get('HostName') or '')).strip('-')
+        if host.lower() in excludes:
+            continue
         for ip in p.get('TailscaleIPs') or []:
-            if ':' not in ip:
-                host = re.sub(r'[^A-Za-z0-9._-]+', '-', str(p.get('HostName') or '')).strip('-')
-                peers.append((host, ip))
+            if ':' in ip:  # the generated rules are IPv4-only
+                continue
+            if ip.lower() in excludes or ip in seen:
+                continue
+            seen.add(ip)
+            peers.append((host, ip))
     if not peers:
-        sys.exit('no devices (Peer) found. When the tailnet holds only this machine, no address rules are needed.')
+        sys.exit('no devices found (Self and Peer are empty, or every device was excluded)')
     peers.sort()
 
     if ips_file:
