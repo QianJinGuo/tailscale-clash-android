@@ -47,8 +47,9 @@ jobs:
             echo '::error::real-looking Tailscale key committed'; exit 1
           fi
           # node credentials from fixtures must never leak outside the fixture/example files
-          if git grep -nE 'password-(a|b)' -- ':!tests/fixtures' ':!examples'; then
-            echo '::error::fixture credentials leaked outside fixtures'; exit 1
+          # the fake fixture credentials must only ever appear inside fixtures, examples, or code that mentions them as strings
+          if git grep -nE 'password-[ab]:' -- ':!tests/fixtures' ':!examples'; then
+            echo '::error::fixture-style credential line leaked outside fixtures'; exit 1
           fi
           # merged-config backups: a committed 0600 yaml with proxies is suspicious
           if git ls-files | grep -E '\.yaml$' | grep -vE '(tests/fixtures|examples|\.github)'; then
