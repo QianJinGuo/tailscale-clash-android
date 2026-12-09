@@ -11,7 +11,7 @@ import helpers  # noqa: E402
 # tests/fixtures/status.json is a fake `tailscale status --json`: three devices, one of them offline, one with spaces in its name
 STATUS = open(helpers.fixture('status.json'), encoding='utf-8').read()
 EXPECTED = [
-    '# 按设备列出 tailnet 设备的 Tailscale 地址 (每台一条); 设备清单变化后重新生成本片段',
+    '# Tailscale addresses of the tailnet devices, one rule per device; regenerate when the tailnet changes',
     '- IP-CIDR,100.55.66.77/32,Tailscale,no-resolve  # Home-Server',
     '- IP-CIDR,100.101.102.103/32,Tailscale,no-resolve  # my-phone',
     '- IP-CIDR,100.200.201.202/32,Tailscale,no-resolve  # office-box',
@@ -32,7 +32,7 @@ class PeerRules(unittest.TestCase):
         p = self.run_it('--name', 'ts', '--local-api')
         lines = p.stdout.splitlines()
         self.assertEqual(lines[1], '- IP-CIDR,100.55.66.77/32,ts,no-resolve  # Home-Server')
-        self.assertEqual(lines[-1], '- IP-CIDR,100.100.100.100/32,ts,no-resolve  # Tailscale 本地接口')
+        self.assertEqual(lines[-1], '- IP-CIDR,100.100.100.100/32,ts,no-resolve  # Tailscale local API')
 
     def test_ips_file(self):
         with tempfile.TemporaryDirectory() as d:
@@ -41,7 +41,7 @@ class PeerRules(unittest.TestCase):
             self.assertEqual(p.returncode, 0)
             with open(out, encoding='utf-8') as f:
                 self.assertEqual(f.read().split(), ['100.55.66.77', '100.101.102.103', '100.200.201.202'])
-            self.assertIn('3 个设备地址', p.stderr)
+            self.assertIn('wrote 3 device addresses', p.stderr)
 
     def test_self_is_excluded_and_ipv6_ignored(self):
         self.assertNotIn('100.9.9.9', self.run_it().stdout)
@@ -50,10 +50,10 @@ class PeerRules(unittest.TestCase):
     def test_no_peers_and_bad_input(self):
         p = self.run_it(stdin=json.dumps({'Self': {'HostName': 'alone', 'TailscaleIPs': ['100.1.1.1']}}))
         self.assertEqual(p.returncode, 1)
-        self.assertIn('没有找到任何设备', p.stderr)
+        self.assertIn('no devices (Peer) found', p.stderr)
         p = self.run_it(stdin='not json')
         self.assertEqual(p.returncode, 1)
-        self.assertIn('不是合法的 JSON', p.stderr)
+        self.assertIn('input is not valid JSON', p.stderr)
 
 
 if __name__ == '__main__':

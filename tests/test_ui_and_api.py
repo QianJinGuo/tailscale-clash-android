@@ -11,11 +11,11 @@ XML = (
     '<hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="x" '
     'content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" '
     'focused="false" scrolling="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1264,2780]">'
-    '<node index="0" text="配置" resource-id="" class="android.widget.TextView" package="x" content-desc="" '
+    '<node index="0" text="Profiles" resource-id="" class="android.widget.TextView" package="x" content-desc="" '
     'clickable="false" bounds="[350,1210][1089,1286]" />'
-    '<node index="0" text="" resource-id="" class="android.widget.ImageView" package="x" content-desc="保存" '
+    '<node index="0" text="" resource-id="" class="android.widget.ImageView" package="x" content-desc="Save" '
     'clickable="true" bounds="[1098,185][1203,290]" />'
-    '<node index="0" text="JMS-Tailscale" resource-id="" class="android.widget.TextView" package="x" content-desc="" '
+    '<node index="0" text="ProfileCard" resource-id="" class="android.widget.TextView" package="x" content-desc="" '
     'clickable="false" bounds="[288,718][653,794]" />'
     '</node></hierarchy>'
 ).replace('clickable="false" bounds', 'clickable="false" selected="false" bounds')
@@ -23,16 +23,16 @@ XML = (
 
 class UiFind(unittest.TestCase):
     def test_exact_match_by_text_and_by_description(self):
-        p = helpers.py('ui_find.py', '配置', stdin=XML)
+        p = helpers.py('ui_find.py', 'Profiles', stdin=XML)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertTrue(p.stdout.startswith('719 1248 | '), p.stdout)
-        p = helpers.py('ui_find.py', '保存', stdin=XML)
+        p = helpers.py('ui_find.py', 'Save', stdin=XML)
         self.assertEqual(p.returncode, 0)
         self.assertTrue(p.stdout.startswith('1150 237 | '), p.stdout)
-        self.assertIn("desc='保存'", p.stdout)
+        self.assertIn("desc='Save'", p.stdout)
 
     def test_contains_is_case_insensitive(self):
-        p = helpers.py('ui_find.py', '-c', 'jms-tail', stdin=XML)
+        p = helpers.py('ui_find.py', '-c', 'profilecard', stdin=XML)
         self.assertEqual(p.returncode, 0)
         self.assertTrue(p.stdout.startswith('470 756 | '), p.stdout)
 
@@ -41,12 +41,12 @@ class UiFind(unittest.TestCase):
         self.assertEqual(len(p.stdout.splitlines()), 3)
 
     def test_not_found_and_broken_xml(self):
-        p = helpers.py('ui_find.py', '不存在', stdin=XML)
+        p = helpers.py('ui_find.py', 'Nope', stdin=XML)
         self.assertEqual(p.returncode, 1)
-        self.assertIn('没有找到', p.stdout)
+        self.assertIn('not found', p.stdout)
         p = helpers.py('ui_find.py', 'x', stdin='<broken')
         self.assertEqual(p.returncode, 1)
-        self.assertIn('界面树解析失败', p.stdout)
+        self.assertIn('failed to parse the UI tree', p.stdout)
 
     def test_usage(self):
         p = helpers.py('ui_find.py', stdin=XML)

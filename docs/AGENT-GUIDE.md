@@ -2,8 +2,6 @@
 
 Give this file to your coding agent together with your inputs. It is self-contained: the agent needs no other context.
 
-**中文版**：直接把 [docs/REPORT.zh-CN.md](REPORT.zh-CN.md)（第 0 节里有给 Agent 的中文指令）连同你的输入一起交给 Agent。
-
 ---
 
 ## Instruction for the agent (copy this)
@@ -110,7 +108,7 @@ Before touching the phone, confirm with the user: what will change, the rollback
 
 ### Step 3 · Import and activate (automated path)
 
-**方式 A / Method A — file-type import (verified end-to-end on v2.11.33, recommended):**
+**Method A — file-type import (verified end-to-end on v2.11.33, recommended):**
 
 ```bash
 adb -s <serial> push merged.yaml /sdcard/Download/merged.yaml

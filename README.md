@@ -6,7 +6,6 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Android%20%7C%20any%20Clash%20Meta-blue)](#requirements)
 [![Tested on](https://img.shields.io/badge/tested-CMFA%202.11.33%20%2F%20Android%2016-green)](#verified)
-[![中文文档](https://img.shields.io/badge/docs-中文-red)](README.zh-CN.md)
 
 ## Why
 
@@ -31,7 +30,7 @@ Phone (one VPN: Clash Meta)
   tailnet devices       internet         LAN / CN
 ```
 
-![Architecture ｜ 架构](docs/images/architecture.svg)
+![Architecture](docs/images/architecture.svg)
 
 - **No root, no kernel modules, no second VPN.** WireGuard crypto, NAT traversal, relays and MagicDNS are all userspace code inside the mihomo core. The only system interface it uses is the VPN slot Clash Meta already holds.
 - **Lazy start.** The node boots on the first packet routed to it, then stays up until Clash reloads its config.
@@ -98,7 +97,7 @@ The common one-liner `IP-CIDR,100.64.0.0/10,Tailscale,no-resolve` has a catch: *
 - The override's DNS strategy is **global** in Clash Meta for Android: set it to *Don't modify* or the app silently replaces your whole `dns:` block — including the MagicDNS policy.
 
 Full agent-runnable walkthrough:
-[FAQ](docs/FAQ.md) [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md) · 完整中文手册: [docs/REPORT.zh-CN.md](docs/REPORT.zh-CN.md) · 中文说明: [README.zh-CN.md](README.zh-CN.md)
+Full agent-runnable walkthrough: [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md) · FAQ: [docs/FAQ.md](docs/FAQ.md)
 
 ## Verified
 
@@ -122,7 +121,7 @@ PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Found a security issue? 
 
 ## Credits & prior art
 
-The core idea is **not ours** — it is mihomo's official [`tailscale` outbound](https://wiki.metacubex.one/config/proxies/tailscale/), and [seewhy's FlClash guide](https://seewhy.me/posts/flclash-android-tailscale) already published the same leading rules. Earlier routes: [kxxt's root + SOCKS5 setup](https://www.kxxt.dev/blog/clash-for-android-and-tailscale), [sing-box's Tailscale endpoint](https://sing-box.sagernet.org/configuration/endpoint/tailscale). What this repo adds: per-device routing, the verified Android app knowledge, and the tooling. The full comparison table lives in [docs/REPORT.zh-CN.md · 附录 F](docs/REPORT.zh-CN.md).
+The core idea is **not ours** — it is mihomo's official [`tailscale` outbound](https://wiki.metacubex.one/config/proxies/tailscale/), and [seewhy's FlClash guide](https://seewhy.me/posts/flclash-android-tailscale) already published the same leading rules. Earlier routes: [kxxt's root + SOCKS5 setup](https://www.kxxt.dev/blog/clash-for-android-and-tailscale), [sing-box's Tailscale endpoint](https://sing-box.sagernet.org/configuration/endpoint/tailscale). What this repo adds: per-device routing, the verified Android app knowledge, and the tooling. The full comparison table lives in [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md) (*Credits & prior art*).
 
 ## Star history
 

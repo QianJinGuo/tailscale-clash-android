@@ -1,26 +1,26 @@
 ---
-name: Bug report ｜ 报告问题
-about: A script or step did not behave as documented ｜ 脚本或步骤与文档不符
+name: Bug report
+about: A script or step did not behave as documented
 labels: bug
 ---
 <!-- Before pasting anything: mask device names, tailnet domains, 100.x addresses, node names, config lines. -->
 
-**What happened** ｜ 发生了什么
+**What happened**
 
-**What did you expect** ｜ 期望是什么
+**What did you expect**
 
-**Which step / script** ｜ 哪个步骤或脚本
+**Which step / script**
 
-**Output (masked) and exit code** ｜ 输出（已打码）与退出码
+**Output (masked) and exit code**
 
 ```text
 
 ```
 
-**Environment** ｜ 环境
-- CMFA version + core (`/version`): ｜ CMFA 版本与内核：
-- Phone model / Android version: ｜ 手机型号 / Android 版本：
-- Wi-Fi or mobile data: ｜ Wi-Fi 还是移动数据：
-- Script version / commit: ｜ 脚本版本 / commit：
+**Environment**
+- CMFA version + core (`/version`):
+- Phone model / Android version:
+- Wi-Fi or mobile data:
+- Script version / commit:
 
-**Anything else** ｜ 其他
+**Anything else**

@@ -1,26 +1,28 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
-route_probe.py — 记录「一批网站在手机上各走了哪条规则、哪个分组」, 用来证明改动前后分流没有变化。
-只读: 只调用诊断接口、发起普通的网页连接, 不修改手机上的任何设置。
+route_probe.py — record which rule and group a list of sites hits on the phone, to prove that
+routing is unchanged across a change. Read-only: calls the diagnostic API and opens ordinary web
+connections; changes nothing on the phone.
 
-用法 (都需要 CLASH_SERIAL=<adb 序列号> 和 CLASH_SECRET=<外部控制密钥>):
-    python3 route_probe.py run [--hosts 域名列表文件] [--out 结果文件]
-                               现场探测, 打印 (或保存) 每个域名的分流结果。改动前跑一次, 改动后跑一次。
-    python3 route_probe.py compare 改动前.txt 改动后.txt
-                               对比两份结果; 有不一致时退出码 1
-    python3 route_probe.py parse 原始日志文件 ...
-                               把抓到的 /logs 原始日志转成结果表 (调试用)
-可选环境变量: CLASH_ADDR=127.0.0.1:9090     诊断接口地址 (默认值)
-            ROUTE_PROBE_PAUSE=1            等待时间的倍率。真机上保持 1; 自动化测试时调小
+Usage (needs CLASH_SERIAL=<adb serial> and CLASH_SECRET=<external-controller secret>):
+    python3 route_probe.py run [--hosts hostlist.txt] [--out result.txt]
+                               probe now; print (or save) the routing result per domain. Run once
+                               before the change, once after.
+    python3 route_probe.py compare before.txt after.txt
+                               diff the two results; exit code 1 on any difference
+    python3 route_probe.py parse raw.log ...
+                               convert captured /logs raw lines into a result table (debugging)
+Environment variables:
+    CLASH_ADDR=127.0.0.1:9090     diagnostic API address (default)
+    ROUTE_PROBE_PAUSE=1           wait-time multiplier. Keep 1 on a real phone; lower it in automated tests.
 
-原理: 先开始抓内核的 info 日志, 再让手机逐个访问这些域名 (https://域名/), 然后停止抓取。
-内核每处理一条连接都会打一行:  [TCP] 172.19.0.1:端口 --> 域名:443 match 规则 using 分组[节点]
-结果表每个域名一行: 域名、命中的规则、分组。方括号里的具体节点不参与对比 (自动测速分组切换节点是正常的)。
-对比时「规则 + 分组」完全相同才算一致; 只出现在一边的域名会单独列出 (多半是当时没连上)。
-输出里带有你自己的分组名和节点名, 对外分享前请自行打码。
+How it works: start capturing the core's info log, make the phone visit each host (https://host/),
+then stop. The core logs one line per connection:
+    [TCP] 172.19.0.1:port --> host:443 match <rule> using <group>[<node>]
+The result table has one line per domain: domain, matched rule, group. The concrete node in brackets
+is excluded from comparisons (a url-test group switching nodes is normal). Compare requires rule AND
+group to be identical; hosts seen on only one side are listed separately (usually a transient miss).
+Output contains your group and node names; mask them before sharing.
 """
-
 import json
 import os
 import re
@@ -32,9 +34,9 @@ from concurrent.futures import ThreadPoolExecutor
 SERIAL = os.environ.get('CLASH_SERIAL')
 SECRET = os.environ.get('CLASH_SECRET')
 ADDR = os.environ.get('CLASH_ADDR', '127.0.0.1:9090')
-PAUSE = float(os.environ.get('ROUTE_PROBE_PAUSE', '1'))  # 等待时间的倍率
+PAUSE = float(os.environ.get('ROUTE_PROBE_PAUSE', '1'))  # wait-time multiplier
 
-# 常见站点: 国外主流服务、国内主流站点、几个 IP 地址。可以用自己的列表替换 (--hosts)。
+# A spread of common sites: international services, CN sites, a few bare IPs. Replace with your own list (--hosts).
 HOSTS = """api.x.com pbs.twimg.com x.com www.youtube.com youtu.be github.com raw.githubusercontent.com
 web.telegram.org t.me www.wikipedia.org www.reddit.com discord.com www.netflix.com www.instagram.com
 www.facebook.com store.steampowered.com www.spotify.com www.google.com www.gstatic.com www.googleapis.com
@@ -53,14 +55,14 @@ def adb(remote, timeout=20):
     try:
         p = subprocess.run(['adb', '-s', SERIAL, 'shell', remote], capture_output=True, timeout=timeout)
     except FileNotFoundError:
-        sys.exit('环境错误: 找不到 adb')
+        sys.exit('environment error: adb not found')
     except subprocess.TimeoutExpired:
         return '', -1
     return p.stdout.decode('utf-8', 'replace'), p.returncode
 
 
 def parse_logs(texts):
-    """从 /logs 的原始内容 (每行一个 JSON) 里取出 域名 -> 'match 规则 using 分组[节点]'。"""
+    """From raw /logs content (one JSON per line) extract host -> 'match <rule> using <group>[<node>]'."""
     table = {}
     for text in texts:
         for line in text.splitlines():
@@ -85,13 +87,13 @@ def load_table(path):
 
 
 def strip_node(route):
-    """去掉方括号里的具体节点, 只留「规则 + 分组」。"""
+    """Strip the concrete node in brackets, keeping "rule + group"."""
     return re.sub(r'\[.*\]$', '', route)
 
 
 def run(args):
     if not SERIAL or not SECRET:
-        sys.exit('run 需要 CLASH_SERIAL=<adb 序列号> 和 CLASH_SECRET=<外部控制密钥> 两个环境变量')
+        sys.exit('run needs both CLASH_SERIAL=<adb serial> and CLASH_SECRET=<external-controller secret> in the environment')
     hosts = HOSTS
     out_path = None
     i = 0
@@ -104,7 +106,7 @@ def run(args):
             out_path = args[i + 1]
             i += 2
         else:
-            sys.exit('不认识的参数: %s' % args[i])
+            sys.exit('unrecognized argument: %s' % args[i])
     tag = '/data/local/tmp/route_probe_%d.log' % os.getpid()
     pidf = tag + '.pid'
     try:
@@ -123,32 +125,32 @@ def run(args):
         with open(out_path, 'w', encoding='utf-8') as f:
             f.write('\n'.join(lines) + '\n')
     missing = [h for h in hosts if h not in table]
-    print('# 共 %d 个域名, %d 个拿到分流结果%s%s' % (
-        len(hosts), len(lines), (', 没连上的: %s' % ' '.join(missing)) if missing else '',
-        (', 已保存到 %s' % out_path) if out_path else ''), file=sys.stderr)
+    print('# %d hosts given, %d produced a routing result%s%s' % (
+        len(hosts), len(lines), (', no answer from: %s' % ' '.join(missing)) if missing else '',
+        (', saved to %s' % out_path) if out_path else ''), file=sys.stderr)
     return 0 if lines else 1
 
 
 def compare(args):
     if len(args) != 2:
-        sys.exit('用法: route_probe.py compare <改动前.txt> <改动后.txt>')
+        sys.exit('usage: route_probe.py compare <before.txt> <after.txt>')
     before, after = load_table(args[0]), load_table(args[1])
     if not before or not after:
-        sys.exit('有一份结果是空的 (改动前 %d 行, 改动后 %d 行), 没法对比。多半是当时没抓到日志' % (len(before), len(after)))
+        sys.exit('one of the tables is empty (%d rows before, %d after); cannot compare. The log capture probably failed' % (len(before), len(after)))
     common = sorted(set(before) & set(after))
     differ = [h for h in common if strip_node(before[h]) != strip_node(after[h])]
     only_before = sorted(set(before) - set(after))
     only_after = sorted(set(after) - set(before))
     node_changed = [h for h in common if h not in differ and before[h] != after[h]]
-    print('两边都有的域名 %d 个: %d 个「规则 + 分组」一致, %d 个不一致' % (len(common), len(common) - len(differ), len(differ)))
+    print('%d domains present on both sides: %d identical on "rule + group", %d different' % (len(common), len(common) - len(differ), len(differ)))
     for h in differ:
-        print('  不一致  %s\n          改动前: %s\n          改动后: %s' % (h, before[h], after[h]))
+        print('  DIFFERENT  %s\n             before: %s\n             after:  %s' % (h, before[h], after[h]))
     if node_changed:
-        print('另有 %d 个只是具体节点不同 (自动测速分组切换, 不算分流变化): %s' % (len(node_changed), ' '.join(node_changed)))
+        print('%d more differ only in the concrete node (a url-test group switching; not a routing change): %s' % (len(node_changed), ' '.join(node_changed)))
     if only_before:
-        print('只在改动前的结果里: %s' % ' '.join(only_before))
+        print('only in the before table: %s' % ' '.join(only_before))
     if only_after:
-        print('只在改动后的结果里: %s' % ' '.join(only_after))
+        print('only in the after table: %s' % ' '.join(only_after))
     return 1 if differ else 0
 
 

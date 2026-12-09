@@ -82,7 +82,7 @@ class VerifyMerged(unittest.TestCase):
             yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
         p = self.check(helpers.fixture('original-dns-off.yaml'), path, '--expect-no-key')
         self.assertEqual(p.returncode, 0, p.stdout)
-        self.assertIn('dns.enable 不是 true', p.stdout)
+        self.assertIn('dns.enable was not true', p.stdout)
 
     # ---- rejected cases ----
     def test_tampered_node(self):
@@ -90,7 +90,7 @@ class VerifyMerged(unittest.TestCase):
             data['proxies'][0]['password'] = 'changed'
         p = self.check(ORIG, self.variant(tamper), '--peers', PEERS)
         self.assertEqual(p.returncode, 1)
-        self.assertIn('被改动了', p.stdout)
+        self.assertIn('was modified', p.stdout)
         self.assertNotIn('changed', p.stdout)
 
     def test_missing_device_rule(self):
@@ -98,47 +98,47 @@ class VerifyMerged(unittest.TestCase):
             del data['rules'][2]
         p = self.check(ORIG, self.variant(drop), '--peers', PEERS)
         self.assertEqual(p.returncode, 1)
-        self.assertIn('缺少设备 100.55.66.77/32', p.stdout)
+        self.assertIn('missing device 100.55.66.77/32', p.stdout)
 
     def test_per_device_needs_peers_flag(self):
         p = self.check(ORIG, MERGED)
         self.assertEqual(p.returncode, 1)
-        self.assertIn('请加 --peers', p.stdout)
+        self.assertIn('pass --peers', p.stdout)
 
     def test_whole_range_rejected_when_peers_given(self):
         def whole(data):
             data['rules'][1:4] = ['IP-CIDR,100.64.0.0/10,Tailscale,no-resolve']
         p = self.check(ORIG, self.variant(whole), '--peers', PEERS)
         self.assertEqual(p.returncode, 1)
-        self.assertIn('仍然是整段', p.stdout)
+        self.assertIn('whole-range 100.64.0.0/10 style', p.stdout)
 
     def test_address_rule_without_no_resolve(self):
         def strip(data):
             data['rules'][2] = 'IP-CIDR,100.55.66.77/32,Tailscale'
         p = self.check(ORIG, self.variant(strip), '--peers', PEERS)
         self.assertEqual(p.returncode, 1)
-        self.assertIn('缺少 no-resolve', p.stdout)
+        self.assertIn('missing no-resolve', p.stdout)
 
     def test_rules_must_stay_first(self):
         def reorder(data):
             data['rules'][0], data['rules'][4] = data['rules'][4], data['rules'][0]
         p = self.check(ORIG, self.variant(reorder), '--peers', PEERS)
         self.assertEqual(p.returncode, 1)
-        self.assertIn('第 1 条', p.stdout)
+        self.assertIn('rules[0] must be', p.stdout)
 
     def test_original_rule_changed(self):
         def change(data):
             data['rules'][-1] = 'MATCH,DIRECT'
         p = self.check(ORIG, self.variant(change), '--peers', PEERS)
         self.assertEqual(p.returncode, 1)
-        self.assertIn('必须和原始配置', p.stdout)
+        self.assertIn('must equal the original', p.stdout)
 
     def test_group_changed(self):
         def change(data):
             data['proxy-groups'][0]['proxies'].append('Tailscale')
         p = self.check(ORIG, self.variant(change), '--peers', PEERS)
         self.assertEqual(p.returncode, 1)
-        self.assertIn('proxy-groups 被改动了', p.stdout)
+        self.assertIn('proxy-groups was modified', p.stdout)
 
     def test_missing_dns_policy(self):
         def change(data):
@@ -150,19 +150,19 @@ class VerifyMerged(unittest.TestCase):
     def test_key_mismatch(self):
         p = self.check(ORIG, MERGED, '--peers', PEERS, '--expect-key', 'tskey-auth-wrong')
         self.assertEqual(p.returncode, 1)
-        self.assertIn('不一致', p.stdout)
+        self.assertIn('does not match the given auth key', p.stdout)
 
     def test_key_present_but_link_mode_expected(self):
         p = self.check(ORIG, MERGED, '--peers', PEERS, '--expect-no-key')
         self.assertEqual(p.returncode, 1)
-        self.assertIn('写了 auth-key', p.stdout)
+        self.assertIn('carries an auth-key', p.stdout)
 
     def test_extra_top_level_key(self):
         def add(data):
             data['find-process-mode'] = 'off'
         p = self.check(ORIG, self.variant(add), '--peers', PEERS)
         self.assertEqual(p.returncode, 1)
-        self.assertIn('多出了不该有的顶层字段 find-process-mode', p.stdout)
+        self.assertIn('unexpected top-level key find-process-mode', p.stdout)
         p = self.check(ORIG, self.variant(add, 'v2.yaml'), '--peers', PEERS, '--allow-top', 'find-process-mode')
         self.assertEqual(p.returncode, 0, p.stdout)
 
@@ -194,7 +194,7 @@ class VerifyMerged(unittest.TestCase):
             data['dns']['enable'] = False
         p = self.check(ORIG, self.variant(disable), '--peers', PEERS, '--allow-dns-replace')
         self.assertEqual(p.returncode, 1)
-        self.assertIn('dns.enable 必须是 true', p.stdout)
+        self.assertIn('dns.enable must be true', p.stdout)
 
     # ---- usage / robustness ----
     def test_bad_peers_file(self):
@@ -203,7 +203,7 @@ class VerifyMerged(unittest.TestCase):
             f.write('100.1.2.3\nnot-an-ip\n')
         p = self.check(ORIG, MERGED, '--peers', bad)
         self.assertEqual(p.returncode, 2)
-        self.assertIn('不是 IPv4', p.stdout)
+        self.assertIn('not an IPv4 address', p.stdout)
 
     def test_broken_yaml(self):
         broken = os.path.join(self.dir, 'broken.yaml')
@@ -211,7 +211,7 @@ class VerifyMerged(unittest.TestCase):
             f.write('proxies: [\n')
         p = self.check(ORIG, broken, '--peers', PEERS)
         self.assertEqual(p.returncode, 1)
-        self.assertIn('读不了', p.stdout)
+        self.assertIn('cannot read', p.stdout)
 
     def test_missing_file_and_usage(self):
         self.assertEqual(self.check(ORIG, '/nonexistent.yaml', '--peers', PEERS).returncode, 1)

@@ -42,8 +42,8 @@ class ParseAndCompare(unittest.TestCase):
             b = self.table(d, 'b.txt', ['github.com\tmatch RuleSet(proxy) using Proxy[node-b]', 'www.baidu.com\tmatch RuleSet(direct) using DIRECT'])
             p = helpers.py('route_probe.py', 'compare', a, b)
             self.assertEqual(p.returncode, 0, p.stdout)
-            self.assertIn('2 个「规则 + 分组」一致', p.stdout)
-            self.assertIn('只是具体节点不同', p.stdout)
+            self.assertIn('2 identical on "rule + group"', p.stdout)
+            self.assertIn('differ only in the concrete node', p.stdout)
 
     def test_compare_reports_routing_differences_and_one_sided_hosts(self):
         with tempfile.TemporaryDirectory() as d:
@@ -51,17 +51,17 @@ class ParseAndCompare(unittest.TestCase):
             b = self.table(d, 'b.txt', ['github.com\tmatch RuleSet(direct) using DIRECT', 'x.com\tmatch Match using Proxy[node-a]', 'only-after.com\tmatch Match using Proxy[node-a]'])
             p = helpers.py('route_probe.py', 'compare', a, b)
             self.assertEqual(p.returncode, 1)
-            self.assertIn('1 个不一致', p.stdout)
+            self.assertIn('1 different', p.stdout)
             self.assertIn('github.com', p.stdout)
-            self.assertIn('只在改动前的结果里: only-before.com', p.stdout)
-            self.assertIn('只在改动后的结果里: only-after.com', p.stdout)
+            self.assertIn('only in the before table: only-before.com', p.stdout)
+            self.assertIn('only in the after table: only-after.com', p.stdout)
 
     def test_compare_refuses_empty_tables(self):
         with tempfile.TemporaryDirectory() as d:
             a = self.table(d, 'a.txt', ['github.com\tmatch Match using Proxy[node-a]'])
             p = helpers.py('route_probe.py', 'compare', a, self.table(d, 'empty.txt', []))
             self.assertEqual(p.returncode, 1)
-            self.assertIn('有一份结果是空的', p.stderr + p.stdout)
+            self.assertIn('one of the tables is empty', p.stderr + p.stdout)
 
 
 class RunAgainstFakePhone(unittest.TestCase):
@@ -79,7 +79,7 @@ class RunAgainstFakePhone(unittest.TestCase):
                 lines = f.read().splitlines()
             self.assertEqual(len(lines), 4)  # 192.168.0.1 never answers
             self.assertIn('www.baidu.com\tmatch RuleSet(direct) using DIRECT', lines)
-            self.assertIn('没连上的: 192.168.0.1', first.stderr)
+            self.assertIn('no answer from: 192.168.0.1', first.stderr)
             p = helpers.py('route_probe.py', 'compare', before, after)
             self.assertEqual(p.returncode, 0, p.stdout)
 

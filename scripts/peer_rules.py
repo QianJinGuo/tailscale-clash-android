@@ -1,22 +1,21 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
-peer_rules.py — 从 `tailscale status --json` 生成「按设备」的 Tailscale 路由规则。
+peer_rules.py — generate per-device Tailscale address rules from `tailscale status --json`.
 
-为什么要按设备写: 把整个 100.64.0.0/10 都送进 Tailscale 的写法有一个副作用——运营商的 CGNAT
-也使用这个网段, 移动网络下发往这类地址的流量会被吸进 Tailscale 而无法送达。逐台列出 tailnet 设备
-的地址 (每台一条 /32) 就没有这个问题。新加入 tailnet 的设备仍然可以用 MagicDNS 设备名访问
-(靠 DOMAIN-SUFFIX,ts.net 这条规则); 需要按地址访问它时, 再补一条规则。
+Why per-device: the common whole-range rule (100.64.0.0/10 into Tailscale) has a side effect —
+carrier CGNAT uses the same range, so on mobile data that traffic gets sucked into Tailscale and
+dies. One /32 per tailnet device has no side effect. Devices added later remain reachable by
+MagicDNS name (the DOMAIN-SUFFIX,ts.net rule covers them); regenerate this fragment when you also
+want to reach them by address.
 
-用法 (在一台已经加入这个 tailnet 的电脑上运行):
-    python3 peer_rules.py                     打印 YAML 规则片段, 放到 rules 的最前面 (紧跟在域名规则之后)
-    python3 peer_rules.py --ips peers.txt     只把地址写进文件, 供 verify_merged.py --peers 使用
-可选:
-    --name <出站名>      Tailscale 出站的名字 (默认 Tailscale)
-    --local-api          额外加一条 100.100.100.100/32 (Tailscale 的本地接口地址)
-`tailscale status --json` 的内容也可以从标准输入传入。
+Usage (on any computer already joined to the tailnet):
+    python3 peer_rules.py                     print a YAML rules fragment; paste it right after the
+                                              domain rule at the top of `rules`
+    python3 peer_rules.py --ips peers.txt     write just the addresses to a file, for verify_merged.py --peers
+Options:
+    --name <outbound>     the Tailscale outbound name (default Tailscale)
+    --local-api           additionally emit 100.100.100.100/32 (Tailscale's local API address)
+`tailscale status --json` can also be piped in on stdin.
 """
-
 import json
 import re
 import subprocess
@@ -35,18 +34,18 @@ def main():
         elif args[i] == '--local-api':
             local_api, i = True, i + 1
         else:
-            sys.exit('不认识的参数: %s\n\n%s' % (args[i], __doc__))
+            sys.exit('unrecognized argument: %s\n\n%s' % (args[i], __doc__))
     if sys.stdin.isatty():
         try:
             raw = subprocess.run(['tailscale', 'status', '--json'], capture_output=True, timeout=20).stdout
         except (OSError, subprocess.TimeoutExpired):
-            sys.exit('运行 tailscale status 失败: 请确认这台电脑已登录 tailnet, 或者把命令输出从标准输入传入')
+            sys.exit('failed to run tailscale status: make sure this computer is joined to the tailnet, or pipe the JSON in on stdin')
     else:
         raw = sys.stdin.buffer.read()
     try:
         status = json.loads(raw.decode('utf-8'))
     except ValueError:
-        sys.exit('输入不是合法的 JSON (需要 tailscale status --json 的输出)')
+        sys.exit('input is not valid JSON (expected the output of tailscale status --json)')
 
     peers = []
     for p in (status.get('Peer') or {}).values():
@@ -55,20 +54,20 @@ def main():
                 host = re.sub(r'[^A-Za-z0-9._-]+', '-', str(p.get('HostName') or '')).strip('-')
                 peers.append((host, ip))
     if not peers:
-        sys.exit('没有找到任何设备 (Peer)。tailnet 里只有本机时, 不需要地址规则。')
+        sys.exit('no devices (Peer) found. When the tailnet holds only this machine, no address rules are needed.')
     peers.sort()
 
     if ips_file:
         with open(ips_file, 'w', encoding='utf-8') as f:
             f.write('\n'.join(ip for _, ip in peers) + '\n')
-        print('已把 %d 个设备地址写入 %s' % (len(peers), ips_file), file=sys.stderr)
+        print('wrote %d device addresses to %s' % (len(peers), ips_file), file=sys.stderr)
         return 0
 
-    print('# 按设备列出 tailnet 设备的 Tailscale 地址 (每台一条); 设备清单变化后重新生成本片段')
+    print('# Tailscale addresses of the tailnet devices, one rule per device; regenerate when the tailnet changes')
     for host, ip in peers:
         print('- IP-CIDR,%s/32,%s,no-resolve%s' % (ip, name, '  # %s' % host if host else ''))
     if local_api:
-        print('- IP-CIDR,100.100.100.100/32,%s,no-resolve  # Tailscale 本地接口' % name)
+        print('- IP-CIDR,100.100.100.100/32,%s,no-resolve  # Tailscale local API' % name)
     return 0
 
 

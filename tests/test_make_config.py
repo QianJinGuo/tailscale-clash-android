@@ -50,7 +50,7 @@ class MakeConfig(unittest.TestCase):
 
     def assert_ok(self, proc):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(proc.stdout.strip().splitlines()[-1], '自检通过')
+        self.assertEqual(proc.stdout.strip().splitlines()[-1], 'self-check passed')
 
     def test_default_per_device_with_key_file(self):
         proc, path = self.make('--peers', PEERS, '--auth-key-file', KEY)
@@ -126,13 +126,13 @@ class MakeConfig(unittest.TestCase):
         self.assertEqual(self.make('--peers', PEERS, '--whole-range')[0].returncode, 1)
         p, _ = self.make()
         self.assertEqual(p.returncode, 1)
-        self.assertIn('二选一', p.stdout)
+        self.assertIn('choose one address-rule style', p.stdout)
 
     def test_refuses_to_overwrite_the_original(self):
         p = helpers.py('make_config.py', '--in', helpers.fixture('original.yaml'), '--out', helpers.fixture('original.yaml'),
                        '--hostname', 'my-phone', '--whole-range')
         self.assertEqual(p.returncode, 1)
-        self.assertIn('不能和 --in 是同一个文件', p.stdout)
+        self.assertIn('must not be the same file as --in', p.stdout)
 
     def test_rejects_bad_hostname(self):
         p, _ = self.make('--whole-range', out='x.yaml')
@@ -146,12 +146,12 @@ class MakeConfig(unittest.TestCase):
         p = helpers.py('make_config.py', '--in', helpers.fixture('merged.yaml'), '--out', os.path.join(self.dir, 'z.yaml'),
                        '--hostname', 'my-phone', '--whole-range')
         self.assertEqual(p.returncode, 1)
-        self.assertIn('已经有 Tailscale 出站', p.stdout)
+        self.assertIn('already contains a Tailscale outbound', p.stdout)
 
     def test_rejects_colliding_outbound_name(self):
         p, _ = self.make('--whole-range', '--name', 'node-a')
         self.assertEqual(p.returncode, 1)
-        self.assertIn('重名', p.stdout)
+        self.assertIn('collides with an existing node, group or reserved name', p.stdout)
 
     def test_missing_required_arguments(self):
         p = helpers.py('make_config.py', '--in', helpers.fixture('original.yaml'))

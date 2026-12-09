@@ -18,7 +18,7 @@ First public release. Everything below was verified on a real device (OnePlus PK
 - `route_probe.py` — routing regression: probes ~60 real sites, diffs "rule + group" per domain before/after.
 - `clash_api.sh`, `ui_find.py` — diagnostic-API and uiautomator wrappers used by the guides.
 - Test-suite: 66 tests driving every script through a fake `adb` phone (MagicDNS, per-device routing, refused ports); green on Python 3.10–3.14; no phone or credentials needed.
-- Docs: English + Chinese READMEs, agent-runnable guides in both languages, bilingual architecture diagram, example files (all fake data).
+- Docs: English README, agent-runnable guide (with the Chinese CMFA UI labels quoted where a tap is described), architecture diagram, FAQ, example files (all fake data).
 - CI: unittest matrix (3.10/3.12/3.13) + bash syntax check + secret scan.
 
 ### Known limitations (documented, not bugs)

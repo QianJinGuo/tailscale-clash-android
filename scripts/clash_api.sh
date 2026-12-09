@@ -1,28 +1,29 @@
 #!/usr/bin/env bash
-# clash_api.sh — 经 adb 调用手机上 Clash Meta 的诊断接口 (外部控制 API), 原样打印返回内容。
+# clash_api.sh — call the Clash Meta diagnostic API (external controller) on the phone via adb, print the raw response.
 #
-# 用法:
-#     CLASH_SERIAL=<adb 序列号> CLASH_SECRET=<外部控制密钥> ./clash_api.sh '/rules'
-# 可选环境变量:
-#     CLASH_ADDR=127.0.0.1:9090                 接口地址 (默认值)
-#     CLASH_TIMEOUT=10                          超时秒数 (默认 10)
-#     CLASH_METHOD=PUT CLASH_BODY='{"name":"x"}'  需要 PUT / POST 时使用
-# 例:
-#     CLASH_METHOD=PUT CLASH_BODY='{"name":"节点名"}' ./clash_api.sh '/proxies/分组名'
+# Usage:
+#     CLASH_SERIAL=<adb serial> CLASH_SECRET=<external-controller secret> ./clash_api.sh '/rules'
+# Optional environment variables:
+#     CLASH_ADDR=127.0.0.1:9090                 API address (default)
+#     CLASH_TIMEOUT=10                          timeout in seconds (default 10)
+#     CLASH_METHOD=PUT CLASH_BODY='{"name":"x"}'  for PUT / POST
+# Examples:
+#     CLASH_METHOD=PUT CLASH_BODY='{"name":"node name"}' ./clash_api.sh '/proxies/<group>'
 #     ./clash_api.sh '/dns/query?name=probe-check.ts.net&type=A'
 #
-# 密钥只从环境变量读取, 不会出现在本脚本的输出里 (但会短暂出现在两台机器的进程列表中, 用完即止)。
+# The secret is read from the environment and never printed by this script (it does briefly appear
+# in the process listings of both machines; acceptable for local use).
 set -euo pipefail
 
-ep="${1:?用法: CLASH_SERIAL=<adb 序列号> CLASH_SECRET=<密钥> clash_api.sh <endpoint, 例如 /rules>}"
-ep="${ep#/}"  # 地址里只留一个斜杠: 多一个斜杠接口会返回 404
-serial="${CLASH_SERIAL:?请设置 CLASH_SERIAL}"
-secret="${CLASH_SECRET:?请设置 CLASH_SECRET}"
+ep="${1:?usage: CLASH_SERIAL=<adb serial> CLASH_SECRET=<secret> clash_api.sh <endpoint, e.g. /rules>}"
+ep="${ep#/}"  # keep a single leading slash: an extra one makes the API return 404
+serial="${CLASH_SERIAL:?set CLASH_SERIAL}"
+secret="${CLASH_SECRET:?set CLASH_SECRET}"
 addr="${CLASH_ADDR:-127.0.0.1:9090}"
 timeout="${CLASH_TIMEOUT:-10}"
 method="${CLASH_METHOD:-GET}"
 
-# endpoint 用单引号包住交给手机上的 shell, 否则地址里的 & 会被它当成后台运行符
+# quote the endpoint for the phone-side shell, otherwise & in the URL becomes "run in background"
 if [ -n "${CLASH_BODY:-}" ]; then
     remote="curl -s -m $timeout -X $method -H 'Authorization: Bearer $secret' -H 'Content-Type: application/json' -d '$CLASH_BODY' '$addr/$ep'"
 else
